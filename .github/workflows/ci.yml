@@ -1,0 +1,48 @@
+name: 🚥 Status Checks
+on: push
+
+jobs:
+  tests:
+    name: 👀 Evaluate on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v3
+        name: 🧾 Checkout
+
+      - uses: chickensoft-games/setup-godot@v1
+        name: 🤖 Setup Godot
+        with:
+          version: 4.3.0-stable
+          include-templates: true
+
+      - uses: astral-sh/setup-uv@v4
+        name: 🐍 Setup uv
+
+      - name: Install dependencies
+        run: |
+          sudo apt install -y xvfb
+
+      - name: 🔬 Verify Setup
+        run: |
+          godot --version
+          uv --version
+
+      - name: 🧑‍🔬 Run simulation
+        run: |
+          cd sim/simple
+          # Import project resources (headless is fine for this)
+          xvfb-run --auto-servernum godot --headless project.godot --quit
+          # Generate screenshots (needs a display for the renderer)
+          GENERATE_TESTS=1 xvfb-run --auto-servernum godot main.tscn
+
+      - name: ✅ Run SLAM pipeline
+        run: |
+          cd slam
+          uv run slam --screenshots-dir ../sim/simple/screenshots
