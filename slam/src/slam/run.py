@@ -35,6 +35,11 @@ def main():
         action="store_true",
         help="Skip calibration step and use existing calibration file",
     )
+    parser.add_argument(
+        "--generate-png",
+        action="store_true",
+        help="Save annotated result images with pose estimation overlay",
+    )
     args = parser.parse_args()
 
     screenshots_dir = args.screenshots_dir
@@ -67,7 +72,10 @@ def main():
     print("-" * 60)
     print("Step 2: ArUco Pose Estimation")
     print("-" * 60)
-    results = estimate_poses(screenshots_dir, calibration_path, error_threshold)
+    results = estimate_poses(
+        screenshots_dir, calibration_path, error_threshold,
+        generate_png=args.generate_png,
+    )
 
     # Summary
     print("=" * 60)

@@ -68,10 +68,81 @@ def estimate_camera_pose(
     return rvec, tvec, cam_pos_world
 
 
+def draw_result_image(
+    img: np.ndarray,
+    corners,
+    ids: np.ndarray,
+    rvec: np.ndarray,
+    cam_pos_world: np.ndarray,
+    gt_pos: np.ndarray,
+    error: float,
+    passed: bool,
+    camera_matrix: np.ndarray,
+    dist_coeffs: np.ndarray,
+    output_path: str,
+) -> None:
+    """Draw detected markers and pose info on the image, then save it."""
+    vis = img.copy()
+
+    # Draw detected marker boundaries
+    cv2.aruco.drawDetectedMarkers(vis, corners, ids)
+
+    # Convert rvec to Euler angles (degrees)
+    R, _ = cv2.Rodrigues(rvec)
+    sy = np.sqrt(R[0, 0] ** 2 + R[1, 0] ** 2)
+    if sy > 1e-6:
+        rx = np.degrees(np.arctan2(R[2, 1], R[2, 2]))
+        ry = np.degrees(np.arctan2(-R[2, 0], sy))
+        rz = np.degrees(np.arctan2(R[1, 0], R[0, 0]))
+    else:
+        rx = np.degrees(np.arctan2(-R[1, 2], R[1, 1]))
+        ry = np.degrees(np.arctan2(-R[2, 0], sy))
+        rz = 0.0
+
+    # Build text lines
+    status = "PASS" if passed else "FAIL"
+    lines = [
+        f"[{status}]  error: {error:.4f} m",
+        f"pos:  ({cam_pos_world[0]:+.3f}, {cam_pos_world[1]:+.3f}, {cam_pos_world[2]:+.3f})",
+        f"gt:   ({gt_pos[0]:+.3f}, {gt_pos[1]:+.3f}, {gt_pos[2]:+.3f})",
+        f"rot:  ({rx:+.1f}, {ry:+.1f}, {rz:+.1f}) deg",
+    ]
+
+    # Draw text in the bottom-right corner
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = 0.5
+    thickness = 1
+    color = (0, 255, 0) if passed else (0, 0, 255)
+    margin = 10
+    line_height = 22
+    h, w = vis.shape[:2]
+
+    # Background rectangle
+    max_text_w = max(cv2.getTextSize(l, font, scale, thickness)[0][0] for l in lines)
+    rect_h = line_height * len(lines) + margin
+    rect_w = max_text_w + 2 * margin
+    cv2.rectangle(
+        vis,
+        (w - rect_w - margin, h - rect_h - margin),
+        (w - margin, h - margin),
+        (0, 0, 0),
+        cv2.FILLED,
+    )
+
+    for i, line in enumerate(lines):
+        y = h - rect_h - margin + margin + (i + 1) * line_height - 4
+        x = w - rect_w - margin + margin
+        cv2.putText(vis, line, (x, y), font, scale, color, thickness, cv2.LINE_AA)
+
+    cv2.imwrite(output_path, vis)
+
+
 def estimate_poses(
     screenshots_dir: str,
     calibration_path: str,
     error_threshold: float = 0.5,
+    generate_png: bool = False,
+    png_output_dir: str | None = None,
 ) -> list[dict]:
     """Run pose estimation on all world screenshots.
 
@@ -79,6 +150,8 @@ def estimate_poses(
         screenshots_dir: Path to directory containing world_*.png and JSON files.
         calibration_path: Path to calibration JSON file.
         error_threshold: Maximum acceptable position error in meters.
+        generate_png: If True, save annotated result images.
+        png_output_dir: Directory for result PNGs (defaults to screenshots_dir).
 
     Returns:
         List of per-image result dictionaries.
@@ -90,13 +163,21 @@ def estimate_poses(
     detector = cv2.aruco.ArucoDetector(aruco_dict, aruco_params)
 
     pattern = str(Path(screenshots_dir) / "world_*.png")
-    image_paths = sorted(glob.glob(pattern))
+    image_paths = sorted(
+        p for p in glob.glob(pattern) if not p.endswith("_result.png")
+    )
 
     if not image_paths:
         raise FileNotFoundError(f"No world images found matching {pattern}")
 
+    if png_output_dir is None:
+        png_output_dir = screenshots_dir
+    Path(png_output_dir).mkdir(parents=True, exist_ok=True)
+
     print(f"\nProcessing {len(image_paths)} world images for pose estimation...")
     print(f"  Error threshold: {error_threshold:.3f} m")
+    if generate_png:
+        print(f"  Saving result PNGs to: {png_output_dir}")
     print()
 
     results = []
@@ -201,6 +282,15 @@ def estimate_poses(
         print(f"    Estimated:    ({cam_pos_world[0]:+.4f}, {cam_pos_world[1]:+.4f}, {cam_pos_world[2]:+.4f})")
         print(f"    Ground truth: ({gt_pos[0]:+.4f}, {gt_pos[1]:+.4f}, {gt_pos[2]:+.4f})")
         print(f"    Error: {error:.4f} m")
+
+        if generate_png:
+            out_path = str(Path(png_output_dir) / f"{stem}_result.png")
+            draw_result_image(
+                img, corners, ids, rvec, cam_pos_world, gt_pos,
+                error, passed, camera_matrix, dist_coeffs, out_path,
+            )
+            print(f"    Saved: {out_path}")
+
         print()
 
     return results
