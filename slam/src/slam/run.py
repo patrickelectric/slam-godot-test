@@ -27,8 +27,8 @@ def main():
     parser.add_argument(
         "--error-threshold",
         type=float,
-        default=0.5,
-        help="Maximum acceptable position error in meters (default: 0.5)",
+        default=0.15,
+        help="Maximum acceptable position error in meters (default: 0.15)",
     )
     parser.add_argument(
         "--skip-calibration",
