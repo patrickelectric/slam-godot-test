@@ -10,15 +10,18 @@ func _ready():
 func calculate_camera_matrix():
 	var viewport_size = get_viewport().get_visible_rect().size
 	var fov_rad = deg_to_rad(get_fov())
-	var focal_length_x = viewport_size.x / (2.0 * tan(fov_rad / 2.0))
-	var focal_length_y = viewport_size.y / (2.0 * tan(fov_rad / 2.0))
+	# get_fov() returns the vertical FOV.  The Godot renderer maps the
+	# vertical FOV to the viewport height and stretches horizontally by
+	# aspect ratio, so the true pinhole focal length is the same for both
+	# axes: f = height / (2 * tan(vfov / 2)).
+	var focal_length = viewport_size.y / (2.0 * tan(fov_rad / 2.0))
 
 	var center_x = viewport_size.x / 2.0
 	var center_y = viewport_size.y / 2.0
 
 	var camera_matrix = PackedFloat32Array([
-		focal_length_x, 0.0, center_x,
-		0.0, focal_length_y, center_y,
+		focal_length, 0.0, center_x,
+		0.0, focal_length, center_y,
 		0.0, 0.0, 1.0
 	])
 	return camera_matrix
@@ -42,17 +45,60 @@ func take_screenshots():
 	if not dir.dir_exists(screenshot_path):
 		dir.make_dir_recursive(screenshot_path)
 
+	# --- World screenshots (ArUco tags) ---
+	# Reset to known starting pose: origin, looking along -Z
+	transform = Transform3D.IDENTITY
+	position = Vector3(0, 0, 1)
+
 	for step in range(4):
 		await get_tree().create_timer(0.5).timeout
 		take_screenshot(step)
 		position.x += 1
 
-	for step in range(10*10):
-		var x = step % 10
-		var y = int(step / 10)
-		position.z = 0.5
-		position.x = 0.5 - 1.0 * x / 9
-		position.y = 4.8 + 0.4 * y / 9
+	# --- Chessboard screenshots with varied position, angle and distance ---
+	# The chessboard mesh is centred at (0, 5, 0) in the XY-plane, facing +Z.
+	#
+	# Good calibration needs three kinds of variety across the image set:
+	#   1. Board at different (u,v) positions in the frame
+	#   2. Board at different scales  (camera distance)
+	#   3. Board at different orientations  (camera tilt / roll)
+	#
+	# Strategy: place the camera on the +Z side with a small lateral offset
+	# (creates viewing-angle variety), then aim at a gaze target that moves
+	# INDEPENDENTLY around the board centre (shifts the board around in the
+	# image frame).  Distance and roll are also varied.
+	var board_center = Vector3(0.0, 5.0, 0.0)
+
+	for step in range(100):
+		var col = step % 10
+		var row = int(step / 10)
+		var t_col = float(col) / 9.0   # 0 .. 1
+		var t_row = float(row) / 9.0   # 0 .. 1
+
+		# --- camera position ---
+		# Distance from board: 0.30 m  (close)  to 0.55 m  (far)
+		var dist = 0.30 + 0.25 * t_row
+
+		# Small lateral offset from board normal (creates tilt angle)
+		var cam_off_x = lerpf(-0.10, 0.10, t_col)
+		var cam_off_y = lerpf(-0.07, 0.07, t_row)
+		position = board_center + Vector3(cam_off_x, cam_off_y, dist)
+
+		# --- gaze target (independent from camera position) ---
+		# Offsets with prime-period sines so the pattern doesn't align
+		# with the row/col grid.  This shifts the board around in the
+		# image frame: when gaze is LEFT of board centre the board
+		# appears to the RIGHT in the image, etc.
+		var gaze_off_x = 0.12 * sin(2.0 * PI * float(step) / 11.0)
+		var gaze_off_y = 0.08 * sin(2.0 * PI * float(step) / 7.0)
+		var look_target = board_center + Vector3(gaze_off_x, gaze_off_y, 0.0)
+
+		# Deterministic roll via a tilted up-vector (prime period)
+		var roll_angle = deg_to_rad(15.0 * sin(2.0 * PI * float(step) / 23.0))
+		var up = Vector3(sin(roll_angle), cos(roll_angle), 0.0)
+
+		look_at(look_target, up)
+
 		await get_tree().create_timer(0.1).timeout
 		take_chess_screenshot(step)
 
@@ -85,24 +131,19 @@ func generate_json(path: String, do_tags = true):
 	var tags = {
 		"tags": []
 	}
-	var tag_json = {
-		"id": 0,
-		"position": [0, 0, 0],
-		"rotation": [0, 0, 0],
-		"size_m": 0,
-	}
 
 	for root_kids in get_node("/root").get_children(true):
 		for tag in root_kids.get_children(true):
 			if not tag.name.to_lower().begins_with("aruco_"):
 				continue
 			var sprite: MeshInstance3D = tag
-			print(sprite, sprite.name, sprite.get_meta("id"), sprite.position, sprite.rotation)
-			tag_json.id = sprite.get_meta("id")
-			tag_json.position = from_vector3_to_json(sprite.position)
-			tag_json.rotation = from_vector3_to_json(sprite.rotation)
-			tag_json.size_m = sprite.get_meta("size_m")
-			tags["tags"].push_front(tag_json.duplicate())
+			var tag_json = {
+				"id": sprite.get_meta("id"),
+				"position": from_vector3_to_json(sprite.position),
+				"rotation": from_vector3_to_json(sprite.rotation),
+				"size_m": sprite.get_meta("size_m"),
+			}
+			tags["tags"].push_front(tag_json)
 
 	save_file = FileAccess.open(path + "_tags.json", FileAccess.WRITE)
 	save_file.store_line(JSON.stringify(tags))

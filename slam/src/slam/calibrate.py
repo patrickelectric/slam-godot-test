@@ -156,7 +156,7 @@ def calibrate(screenshots_dir: str, output_path: str) -> dict:
         with open(gt_camera_path) as f:
             gt = json.load(f)
         gt_matrix = np.array(gt["calibration_matrix"])
-        print(f"\n  Simulator JSON camera matrix (note: fx is incorrectly computed):\n{gt_matrix}")
+        print(f"\n  Simulator JSON camera matrix:\n{gt_matrix}")
 
     # Save calibration
     calibration = {
